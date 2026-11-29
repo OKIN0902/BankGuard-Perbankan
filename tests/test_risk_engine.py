@@ -1,13 +1,13 @@
-from backend.risk_engine import hitung_skor, validate_transaction
+from backend.risk_engine import score_transaction, validate_transaction
 
 BASE = {"user_id": "USER-001", "amount": 10_000_000, "historical_average": 500_000,
         "destination_new": True, "transfers_10min": 1}
 
 
 def test_contoh_wajib_prd():
-    h = hitung_skor(10_000_000, 500_000, True, 1)
+    h = score_transaction(10_000_000, 500_000, True, 1)
     assert h["score"] == 75 and h["level"] == "TINGGI"
-    assert len(h["reasons"]) == 2
+    assert h["reasons"] == ["Rekening tujuan baru", "Nominal tidak biasa"]
 
 
 def test_delapan_skor_wajib():
@@ -23,19 +23,35 @@ def test_delapan_skor_wajib():
         100: (301, 100, True, 4),
     }
     for skor, args in kasus.items():
-        assert hitung_skor(*args)["score"] == skor, skor
+        assert score_transaction(*args)["score"] == skor, skor
+
+
+def test_urutan_alasan_penuh():
+    h = score_transaction(301, 100, True, 4)
+    assert h["reasons"] == ["Rekening tujuan baru", "Nominal tidak biasa", "Frekuensi tinggi"]
 
 
 def test_kategori_batas():
-    assert hitung_skor(100, 100, False, 4)["level"] == "RENDAH"   # 25
-    assert hitung_skor(100, 100, True, 1)["level"] == "SEDANG"    # 40
-    assert hitung_skor(301, 100, False, 4)["level"] == "TINGGI"   # 60
+    assert score_transaction(100, 100, False, 4)["level"] == "RENDAH"   # 25
+    assert score_transaction(100, 100, True, 1)["level"] == "SEDANG"    # 40
+    assert score_transaction(301, 100, False, 4)["level"] == "TINGGI"   # 60
 
 
 def test_batas_tepat_tidak_menambah_skor():
-    assert hitung_skor(300, 100, False, 3)["score"] == 0   # tepat 3x & tepat 3 transfer
-    assert hitung_skor(301, 100, False, 1)["score"] == 35
-    assert hitung_skor(100, 100, False, 4)["score"] == 25
+    assert score_transaction(300, 100, False, 3)["score"] == 0   # tepat 3x & tepat 3 transfer
+    assert score_transaction(301, 100, False, 1)["score"] == 35
+    assert score_transaction(100, 100, False, 4)["score"] == 25
+
+
+def test_score_transaction_input_salah_valueerror():
+    buruk = [(0, 100, False, 1), ("100", 100, False, 1), (True, 100, False, 1),
+             (100, 100, 1, 1), (100, 100, False, 0), (10**12 + 1, 100, False, 1)]
+    for args in buruk:
+        try:
+            score_transaction(*args)
+        except ValueError:
+            continue
+        raise AssertionError(f"harus ValueError: {args}")
 
 
 def test_validasi_valid():

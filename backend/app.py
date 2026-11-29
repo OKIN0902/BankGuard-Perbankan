@@ -1,22 +1,24 @@
-"""Flask REST API BankGuard: session, login/logout, transaksi, health.
+"""Flask REST API BankGuard sesuai docs/contracts.md v0.2.
 
 Pengaturan lewat environment variable (jangan commit nilainya ke GitHub):
-  SECRET_KEY           wajib, unik per VM
-  DEMO_USERNAME        akun demo
-  DEMO_PASSWORD_HASH   hash password (disarankan), ATAU
-  DEMO_PASSWORD        password biasa (di-hash saat aplikasi mulai)
-  VM_NAME              nama VM, mis. BankGuard-01
+  BANKGUARD_SECRET_KEY          wajib, unik per VM
+  BANKGUARD_DEMO_USER           username akun demo
+  BANKGUARD_DEMO_PASSWORD_HASH  wajib, hash password (Werkzeug)
+  BANKGUARD_DB_PATH             lokasi SQLite (default instance/bankguard.sqlite3)
+  BANKGUARD_COOKIE_SECURE       "1" jika HTTPS, "0" untuk demo HTTP
+  BANKGUARD_INSTANCE_NAME       nama VM (default: hostname komputer)
 """
 import hmac
 import os
 import secrets
+import socket
 import uuid
 from datetime import datetime, timezone
 
 from flask import Flask, jsonify, request, session
-from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.security import check_password_hash
 
-from backend.risk_engine import hitung_skor, validate_transaction
+from backend.risk_engine import score_transaction, validate_transaction
 
 MAX_LIST = 100
 
@@ -25,38 +27,49 @@ def error(status, message):
     return jsonify({"error": message}), status
 
 
+def safe_equal(a, b):
+    """Bandingkan teks dengan waktu konstan (aman untuk karakter non-ASCII)."""
+    return hmac.compare_digest(str(a).encode("utf-8"), str(b).encode("utf-8"))
+
+
 def create_app(test_config=None, db=None):
     app = Flask(__name__)
     app.config.update(
-        SECRET_KEY=os.environ.get("SECRET_KEY"),
-        DEMO_USERNAME=os.environ.get("DEMO_USERNAME", "petugas"),
-        DEMO_PASSWORD_HASH=os.environ.get("DEMO_PASSWORD_HASH"),
-        VM_NAME=os.environ.get("VM_NAME", "BankGuard-local"),
+        SECRET_KEY=os.environ.get("BANKGUARD_SECRET_KEY"),
+        DEMO_USER=os.environ.get("BANKGUARD_DEMO_USER", "petugas"),
+        DEMO_PASSWORD_HASH=os.environ.get("BANKGUARD_DEMO_PASSWORD_HASH"),
+        DB_PATH=os.environ.get("BANKGUARD_DB_PATH", os.path.join("instance", "bankguard.sqlite3")),
+        INSTANCE_NAME=os.environ.get("BANKGUARD_INSTANCE_NAME") or socket.gethostname(),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
-        SESSION_COOKIE_SECURE=False,  # demo memakai HTTP di jaringan tepercaya
+        SESSION_COOKIE_SECURE=os.environ.get("BANKGUARD_COOKIE_SECURE", "0") == "1",
     )
     if test_config:
         app.config.update(test_config)
 
     if not app.config["SECRET_KEY"]:
-        raise RuntimeError("SECRET_KEY belum diatur (lihat .env.example)")
-
-    if not app.config["DEMO_PASSWORD_HASH"] and os.environ.get("DEMO_PASSWORD"):
-        app.config["DEMO_PASSWORD_HASH"] = generate_password_hash(os.environ["DEMO_PASSWORD"])
+        raise RuntimeError("BANKGUARD_SECRET_KEY belum diatur")
+    if not app.config["DEMO_PASSWORD_HASH"]:
+        raise RuntimeError("BANKGUARD_DEMO_PASSWORD_HASH belum diatur")
 
     if db is None:
         from backend import database as db  # dikerjakan Achmad Ibra
-    app.extensions["bankguard_db"] = db
+    db_path = app.config["DB_PATH"]
 
     db_ready = {"ok": False}
     try:
-        db.init_db()
+        folder = os.path.dirname(db_path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        db.init_db(db_path)
         db_ready["ok"] = True
     except Exception:  # database belum siap -> endpoint data membalas 503
         app.logger.exception("init_db gagal")
 
-    # ---------- helper CSRF ----------
+    # ---------- helper ----------
+    def instance_name():
+        return app.config["INSTANCE_NAME"]
+
     def new_csrf():
         session["csrf_token"] = secrets.token_urlsafe(32)
         return session["csrf_token"]
@@ -67,7 +80,15 @@ def create_app(test_config=None, db=None):
     def csrf_valid():
         sent = request.headers.get("X-CSRF-Token", "")
         expected = session.get("csrf_token", "")
-        return bool(expected) and hmac.compare_digest(sent, expected)
+        return bool(expected) and safe_equal(sent, expected)
+
+    def auth_state(authenticated):
+        return {
+            "authenticated": authenticated,
+            "username": session.get("username") if authenticated else None,
+            "csrf_token": current_csrf(),
+            "instance_name": instance_name(),
+        }
 
     def read_json():
         """Return (data, response_error)."""
@@ -83,15 +104,11 @@ def create_app(test_config=None, db=None):
     def health():
         if not db_ready["ok"]:
             return error(503, "Database belum siap")
-        return jsonify({"status": "ok", "vm_name": app.config["VM_NAME"]})
+        return jsonify({"status": "ok", "instance": instance_name()})
 
     @app.get("/api/session")
     def get_session():
-        return jsonify({
-            "authenticated": bool(session.get("authenticated")),
-            "csrf_token": current_csrf(),
-            "vm_name": app.config["VM_NAME"],
-        })
+        return jsonify(auth_state(bool(session.get("authenticated"))))
 
     @app.post("/api/login")
     def login():
@@ -108,15 +125,16 @@ def create_app(test_config=None, db=None):
         if not isinstance(username, str) or not isinstance(password, str):
             return error(400, "username dan password wajib diisi")
 
-        pw_hash = app.config["DEMO_PASSWORD_HASH"]
-        user_ok = hmac.compare_digest(username, app.config["DEMO_USERNAME"])
-        pass_ok = bool(pw_hash) and check_password_hash(pw_hash, password)
+        user_ok = safe_equal(username, app.config["DEMO_USER"])
+        pass_ok = check_password_hash(app.config["DEMO_PASSWORD_HASH"], password)
         if not (user_ok and pass_ok):
             return error(401, "Username atau password salah")
 
-        session.clear()                 # cegah session fixation
+        session.clear()  # cegah session fixation
         session["authenticated"] = True
-        return jsonify({"authenticated": True, "csrf_token": new_csrf()})
+        session["username"] = app.config["DEMO_USER"]
+        new_csrf()
+        return jsonify(auth_state(True))
 
     @app.post("/api/logout")
     def logout():
@@ -125,7 +143,8 @@ def create_app(test_config=None, db=None):
         if not csrf_valid():
             return error(403, "Token CSRF salah")
         session.clear()
-        return jsonify({"authenticated": False, "csrf_token": new_csrf()})
+        new_csrf()
+        return jsonify(auth_state(False))
 
     @app.get("/api/transactions")
     def list_transactions():
@@ -134,15 +153,19 @@ def create_app(test_config=None, db=None):
         if not db_ready["ok"]:
             return error(503, "Database belum siap")
         try:
-            rows = list(db.list_transactions(MAX_LIST))
+            rows = list(db.list_transactions(db_path, MAX_LIST))
         except Exception:
             app.logger.exception("list_transactions gagal")
             return error(503, "Database belum siap")
-        counts = {"RENDAH": 0, "SEDANG": 0, "TINGGI": 0}
-        for row in rows:
-            if row.get("level") in counts:
-                counts[row["level"]] += 1
-        return jsonify({"transactions": rows, "total": len(rows), "counts": counts})
+        levels = [row.get("level") for row in rows]
+        return jsonify({
+            "transactions": rows,
+            "total": len(rows),
+            "high_count": levels.count("TINGGI"),
+            "medium_count": levels.count("SEDANG"),
+            "low_count": levels.count("RENDAH"),
+            "instance_name": instance_name(),
+        })
 
     @app.post("/api/transactions")
     def create_transaction():
@@ -155,23 +178,29 @@ def create_app(test_config=None, db=None):
             return err
         clean, problems = validate_transaction(data)
         if problems:
-            return jsonify({"error": "Input tidak valid", "details": problems}), 400
+            return error(400, "Input tidak valid: " + "; ".join(problems))
         if not db_ready["ok"]:
             return error(503, "Database belum siap")
 
-        hasil = hitung_skor(clean["amount"], clean["historical_average"],
-                            clean["destination_new"], clean["transfers_10min"])
+        try:
+            hasil = score_transaction(clean["amount"], clean["historical_average"],
+                                      clean["destination_new"], clean["transfers_10min"])
+        except ValueError as exc:
+            return error(400, f"Input tidak valid: {exc}")
+
         record = {
             "id": str(uuid.uuid4()),
             **clean,
             **hasil,
-            "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
         try:
-            db.save_transaction(record)
+            saved_id = db.save_transaction(db_path, record)
         except Exception:
             app.logger.exception("save_transaction gagal")
             return error(503, "Database belum siap")
+        if saved_id:
+            record["id"] = saved_id
         return jsonify({"transaction": record}), 201
 
     # ---------- error JSON ----------
