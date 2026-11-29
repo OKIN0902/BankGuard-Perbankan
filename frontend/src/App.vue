@@ -22,17 +22,32 @@ function logout() {
 
   <div v-else class="shell">
     <aside class="sidebar">
-      <div class="logo">B</div>
-      <router-link to="/dashboard" class="nav-item" title="Dashboard">▦</router-link>
-      <router-link to="/simulator" class="nav-item" title="Simulator">⇄</router-link>
+      <div class="brand">
+        <div class="logo">B</div>
+        <span class="brand-name">BankGuard</span>
+      </div>
+
+      <router-link to="/dashboard" class="nav-item">
+        <span class="nav-ico">▦</span><span class="nav-text">Dashboard</span>
+      </router-link>
+      <router-link to="/simulator" class="nav-item">
+        <span class="nav-ico">⇄</span><span class="nav-text">Simulator</span>
+      </router-link>
+
       <div class="spacer"></div>
-      <button class="nav-item nav-btn" title="Logout" @click="logout">⎋</button>
+
+      <button type="button" class="nav-item nav-btn" @click="logout">
+        <span class="nav-ico">⎋</span><span class="nav-text">Logout</span>
+      </button>
     </aside>
 
     <main class="main">
       <header class="topbar">
         <h1 class="h4 mb-0 fw-bold">{{ title }}</h1>
-        <button class="btn btn-light btn-pill" @click="logout">Logout</button>
+        <div class="user-chip">
+          <span class="avatar">P</span>
+          <span class="user-name">Petugas</span>
+        </div>
       </header>
       <router-view />
     </main>
@@ -43,7 +58,9 @@ function logout() {
 :root {
   --primary: #5b6cff;
   --primary-soft: #eef0ff;
-  --bg: #eef2f6;
+  --side-a: #4a58d8;
+  --side-b: #6257e0;
+  --panel: #f6f7fd;
   --ink: #1f2540;
   --muted: #8a91a8;
   --high: #e5484d;
@@ -54,7 +71,7 @@ function logout() {
   --low-bg: #e3f7ee;
 }
 body {
-  background: var(--bg);
+  background: var(--panel);
   color: var(--ink);
   font-family: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
 }
@@ -62,49 +79,78 @@ body {
 /* kerangka */
 .shell { display: flex; min-height: 100vh; }
 .sidebar {
-  width: 84px; background: #fff; display: flex; flex-direction: column;
-  align-items: center; padding: 20px 0; gap: 10px;
-  position: sticky; top: 0; height: 100vh;
+  width: 220px;
+  flex-shrink: 0;
+  padding: 24px 0 24px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  background: linear-gradient(180deg, var(--side-a) 0%, var(--side-b) 100%);
 }
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 16px 22px 8px; color: #fff; }
 .logo {
-  width: 44px; height: 44px; border-radius: 14px; background: var(--primary);
-  color: #fff; font-weight: 700; display: flex; align-items: center;
-  justify-content: center; margin-bottom: 18px;
+  width: 38px; height: 38px; border-radius: 10px; background: rgba(255, 255, 255, 0.22);
+  display: flex; align-items: center; justify-content: center; font-weight: 800;
 }
+.brand-name { font-size: 1.25rem; font-weight: 800; }
 .nav-item {
-  width: 48px; height: 48px; border-radius: 14px; display: flex;
-  align-items: center; justify-content: center; font-size: 1.3rem;
-  color: var(--muted); text-decoration: none; background: none; border: 0;
+  display: flex; align-items: center; gap: 12px; padding: 12px 18px;
+  color: rgba(255, 255, 255, 0.85); text-decoration: none; background: none; border: 0;
+  border-radius: 999px 0 0 999px; font-weight: 600; width: 100%; text-align: left;
 }
-.nav-item.router-link-active { background: var(--primary-soft); color: var(--primary); }
-.nav-item:hover { color: var(--primary); }
+.nav-item:hover { color: #fff; background: rgba(255, 255, 255, 0.12); }
+.nav-item.router-link-active { background: var(--panel); color: var(--primary); }
+.nav-ico { font-size: 1.15rem; width: 22px; text-align: center; }
 .spacer { flex: 1; }
-.main { flex: 1; padding: 24px; min-width: 0; }
+
+.main {
+  flex: 1;
+  min-width: 0;
+  padding: 24px 28px;
+  background: var(--panel);
+}
 .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+.user-chip {
+  display: flex; align-items: center; gap: 8px; background: #fff;
+  padding: 5px 14px 5px 5px; border-radius: 999px; box-shadow: 0 2px 10px rgba(91, 108, 255, 0.08);
+}
+.avatar {
+  width: 30px; height: 30px; border-radius: 50%; background: var(--primary); color: #fff;
+  display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 0.85rem;
+}
+.user-name { font-size: 0.85rem; font-weight: 600; }
 
 @media (max-width: 767px) {
+  .shell { flex-direction: column; }
   .sidebar {
-    position: fixed; bottom: 0; left: 0; right: 0; top: auto; width: 100%;
-    height: 64px; flex-direction: row; justify-content: space-around;
-    padding: 8px; z-index: 10; box-shadow: 0 -4px 20px rgba(31, 37, 64, 0.08);
+    position: fixed; left: 0; right: 0; bottom: 0; top: auto; width: 100%; height: auto; z-index: 10;
+    flex-direction: row; justify-content: space-around; padding: 8px; gap: 4px;
+    background: linear-gradient(90deg, var(--side-a), var(--side-b));
+    box-shadow: 0 -4px 20px rgba(31, 37, 64, 0.15);
   }
-  .logo, .spacer { display: none; }
-  .main { padding: 16px 16px 90px; }
+  .brand, .spacer { display: none; }
+  .nav-item { flex-direction: column; gap: 2px; padding: 6px 4px; border-radius: 12px; justify-content: center; text-align: center; }
+  .nav-text { font-size: 0.7rem; }
+  .nav-item.router-link-active { background: rgba(255, 255, 255, 0.95); }
+  .main { padding: 16px 14px 90px; }
 }
 
-/* komponen umum */
+/* komponen umum (dipakai halaman lain) */
 .bg-card {
-  background: #fff; border-radius: 20px; padding: 20px;
-  box-shadow: 0 8px 30px rgba(91, 108, 255, 0.08);
+  background: #fff; border-radius: 16px; padding: 20px;
+  box-shadow: 0 4px 20px rgba(91, 108, 255, 0.07);
 }
 .btn-pill { border-radius: 999px; padding: 6px 16px; }
 .btn-brand {
-  background: var(--primary); border: 0; color: #fff; border-radius: 14px;
+  background: var(--primary); border: 0; color: #fff; border-radius: 12px;
   padding: 12px 18px; font-weight: 600;
 }
 .btn-brand:hover { background: #4a5bf0; color: #fff; }
 .form-control {
-  border-radius: 12px; background: #f5f7ff; border: 1px solid transparent; padding: 0.7rem 0.9rem;
+  border-radius: 10px; background: #f5f7ff; border: 1px solid transparent; padding: 0.7rem 0.9rem;
 }
 .form-control:focus {
   background: #fff; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(91, 108, 255, 0.15);
