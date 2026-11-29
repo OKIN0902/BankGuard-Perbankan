@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS transactions (
-    id                 TEXT PRIMARY KEY
+    id                 TEXT NOT NULL PRIMARY KEY
                        CHECK (length(id) > 0),
     user_id            TEXT NOT NULL
                        CHECK (length(user_id) BETWEEN 1 AND 64),
@@ -16,6 +16,6 @@ CREATE TABLE IF NOT EXISTS transactions (
     level              TEXT NOT NULL
                        CHECK (level IN ('RENDAH', 'SEDANG', 'TINGGI')),
     reasons            TEXT NOT NULL
-                       CHECK (json_valid(reasons)),
+                       CHECK (json_valid(reasons) AND json_type(reasons) = 'array'),
     created_at         TEXT NOT NULL
-);
+) STRICT;
