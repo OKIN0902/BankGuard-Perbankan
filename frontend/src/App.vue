@@ -1,5 +1,6 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { auth, signOut } from './services/session.js'
 import { useRoute, useRouter } from 'vue-router'
 
 const route = useRoute()
@@ -10,10 +11,20 @@ const title = computed(
   () => ({ '/dashboard': 'Dashboard', '/simulator': 'Simulator Transaksi' })[route.path] || ''
 )
 
-function logout() {
-  // SEMENTARA (FE-02): belum memanggil API.
-  // Di FE-04 diganti dengan POST /api/logout + token CSRF.
-  router.push('/login')
+const logoutBusy = ref(false)
+const logoutError = ref('')
+async function logout() {
+  if (logoutBusy.value) return
+  logoutBusy.value = true
+  logoutError.value = ''
+  try {
+    await signOut()
+    await router.replace('/login')
+  } catch (e) {
+    logoutError.value = e.message
+  } finally {
+    logoutBusy.value = false
+  }
 }
 </script>
 
@@ -36,7 +47,7 @@ function logout() {
 
       <div class="spacer"></div>
 
-      <button type="button" class="nav-item nav-btn" @click="logout">
+      <button type="button" class="nav-item nav-btn" @click="logout" :disabled="logoutBusy">
         <span class="nav-ico">⎋</span><span class="nav-text">Logout</span>
       </button>
     </aside>
@@ -46,9 +57,10 @@ function logout() {
         <h1 class="h4 mb-0 fw-bold">{{ title }}</h1>
         <div class="user-chip">
           <span class="avatar">P</span>
-          <span class="user-name">Petugas</span>
+          <span class="user-name">{{ auth.username || 'Petugas' }} · {{ auth.instance_name }}</span>
         </div>
       </header>
+      <div v-if="logoutError" class="alert alert-danger" role="alert">{{ logoutError }}</div>
       <router-view />
     </main>
   </div>
@@ -136,6 +148,8 @@ body {
   .nav-text { font-size: 0.7rem; }
   .nav-item.router-link-active { background: rgba(255, 255, 255, 0.95); }
   .main { padding: 16px 14px 90px; }
+  .topbar { flex-wrap: wrap; gap: 8px; }
+  .user-name { overflow-wrap: anywhere; }
 }
 
 /* komponen umum (dipakai halaman lain) */

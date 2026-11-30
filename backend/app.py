@@ -104,16 +104,6 @@ def create_app(test_config=None, db=None):
 
     ensure_db()  # coba saat aplikasi mulai
 
-    def load_saved(saved_id, record):
-        """Ambil record yang tersimpan (id dan created_at dibuat oleh database)."""
-        try:
-            for row in db.list_transactions(db_path, MAX_LIST):
-                if row.get("id") == saved_id:
-                    return row
-        except sqlite3.OperationalError:
-            app.logger.exception("list_transactions setelah simpan gagal")
-        return {"id": saved_id, **record}  # cadangan jika record tidak ditemukan
-
     # ---------- helper sesi dan CSRF ----------
     def instance_name():
         return app.config["INSTANCE_NAME"]
@@ -253,7 +243,16 @@ def create_app(test_config=None, db=None):
             app.logger.exception("save_transaction: database menolak data")
             return error(400, "Input tidak valid")
 
-        return jsonify({"transaction": load_saved(saved_id, record)}), 201
+        # Baca tepat satu record sesuai ID yang dikembalikan database.
+        try:
+            saved = db.get_transaction(db_path, saved_id)
+        except sqlite3.Error:
+            app.logger.exception("Transaksi tersimpan tetapi gagal dibaca kembali")
+            return error(503, "Transaksi telah tersimpan, tetapi hasil gagal dibaca. Periksa dashboard sebelum mengulang.")
+        if saved is None:
+            app.logger.error("Record transaksi tersimpan tidak ditemukan")
+            return error(503, "Transaksi telah disimpan, tetapi hasil tidak ditemukan. Periksa dashboard sebelum mengulang.")
+        return jsonify({"transaction": saved}), 201
 
     # ---------- error JSON ----------
     @app.errorhandler(404)
