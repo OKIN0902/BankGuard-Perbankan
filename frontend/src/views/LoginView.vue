@@ -1,5 +1,6 @@
 <script setup>
 import { ref } from 'vue'
+import { signIn, auth } from '../services/session.js'
 import { useRouter } from 'vue-router'
 
 const router = useRouter()
@@ -7,16 +8,25 @@ const username = ref('')
 const password = ref('')
 const error = ref('')
 const showPassword = ref(false)
+const busy = ref(false)
 
-function submit() {
+async function submit() {
+  if (busy.value) return
   error.value = ''
   if (!username.value.trim() || !password.value) {
     error.value = 'Username dan password wajib diisi.'
     return
   }
-  // SEMENTARA (FE-02): belum memanggil API.
-  // Di FE-04 diganti dengan POST /api/login + header X-CSRF-Token.
-  router.push('/dashboard')
+  busy.value = true
+  try {
+    await signIn(username.value.trim(), password.value)
+    password.value = ''
+    await router.replace('/dashboard')
+  } catch (e) {
+    error.value = e.message || 'Gagal masuk. Coba lagi.'
+  } finally {
+    busy.value = false
+  }
 }
 </script>
 
@@ -78,10 +88,11 @@ function submit() {
 
         <div v-if="error" class="alert alert-danger py-2" role="alert">{{ error }}</div>
 
-        <button type="submit" class="btn-login">Masuk</button>
+        <div v-if="auth.error && !error" class="alert alert-warning py-2" role="alert">{{ auth.error }}</div>
+        <button type="submit" class="btn-login" :disabled="busy">{{ busy ? 'Memproses...' : 'Masuk' }}</button>
 
         <p class="demo-note">
-          Aplikasi demo. Semua data transaksi bersifat fiktif.
+          Aplikasi demo. Semua data transaksi bersifat fiktif. {{ auth.instance_name }}
         </p>
       </form>
     </div>
@@ -125,7 +136,7 @@ function submit() {
   max-width: 340px;
   padding: 30px 28px;
   border-radius: 22px;
-  color: #fff;
+  color: #1f2540;
   background: rgba(255, 255, 255, 0.22);
   border: 1px solid rgba(255, 255, 255, 0.45);
   backdrop-filter: blur(10px);

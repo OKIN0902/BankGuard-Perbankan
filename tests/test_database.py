@@ -27,6 +27,13 @@ class TestDatabase(unittest.TestCase):
         self.assertIsInstance(tid, str)
         self.assertEqual(str(uuid.UUID(tid)), tid)
 
+    def test_get_transaction_by_id(self):
+        tid = db.save_transaction(self.path, self.contoh())
+        other = db.save_transaction(self.path, self.contoh("USER-002"))
+        self.assertNotEqual(tid, other)
+        self.assertEqual(db.get_transaction(self.path, tid)["user_id"], "USER-001")
+        self.assertIsNone(db.get_transaction(self.path, "tidak-ada"))
+
     def test_record_memuat_semua_field_kontrak(self):
         db.save_transaction(self.path, self.contoh())
         rec = db.list_transactions(self.path)[0]

@@ -33,6 +33,8 @@ def init_db(db_path):
 
 
 def _validate_types(transaction):
+    if not isinstance(transaction, dict):
+        raise ValueError("transaction harus dictionary")
     missing = [f for f in REQUIRED_FIELDS if f not in transaction]
     if missing:
         raise ValueError(f"Field transaksi belum lengkap: {', '.join(missing)}")
@@ -96,6 +98,16 @@ def list_transactions(db_path, limit=100):
     finally:
         conn.close()
     return [_to_dict(dict(r)) for r in rows]
+
+
+def get_transaction(db_path, transaction_id):
+    """Baca record berdasarkan ID, termasuk ketika daftar terbaru sudah penuh."""
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute("SELECT * FROM transactions WHERE id = ?", (transaction_id,)).fetchone()
+    finally:
+        conn.close()
+    return _to_dict(dict(row)) if row is not None else None
 
 
 def _to_dict(row):

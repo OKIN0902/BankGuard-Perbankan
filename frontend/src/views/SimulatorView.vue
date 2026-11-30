@@ -1,5 +1,7 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, computed, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { auth, protectedApi } from '../services/session.js'
 
 const form = ref({
   user_id: '',
@@ -10,7 +12,10 @@ const form = ref({
 })
 const errors = ref([])
 const result = ref(null)
-const instanceName = ref('BankGuard-01') // mock; asli dari respons API (instance_name)
+const router = useRouter()
+const instanceName = computed(() => auth.instance_name)
+const busy = ref(false)
+watch(form, () => { if (!busy.value) { result.value = null; errors.value = [] } }, { deep: true, flush: 'sync' })
 
 const rupiah = (n) => 'Rp' + Number(n).toLocaleString('id-ID')
 
@@ -27,23 +32,20 @@ function validate() {
   return e
 }
 
-// TEMPORARY MOCK — hanya agar tampilan bisa dicoba sebelum backend siap.
-// Skor resmi dihitung Flask. Di FE-04 HAPUS fungsi ini dan ganti dengan
-// POST /api/transactions (respons: transaction.score / level / reasons).
-function mockAnalyze(f) {
-  let score = 0
-  const reasons = []
-  if (f.destination_new) { score += 40; reasons.push('Rekening tujuan baru') }
-  if (f.amount > 3 * f.historical_average) { score += 35; reasons.push('Nominal tidak biasa') }
-  if (f.transfers_10min > 3) { score += 25; reasons.push('Frekuensi tinggi') }
-  const level = score >= 60 ? 'TINGGI' : score >= 40 ? 'SEDANG' : 'RENDAH'
-  return { ...f, user_id: String(f.user_id).trim(), score, level, reasons }
-}
-
-function submit() {
+async function submit() {
+  if (busy.value) return
   errors.value = validate()
-  if (errors.value.length) { result.value = null; return }
-  result.value = mockAnalyze(form.value)
+  result.value = null
+  if (errors.value.length) return
+  busy.value = true
+  try {
+    const body = { ...form.value, user_id: String(form.value.user_id).trim() }
+    const response = await protectedApi('/api/transactions', { method: 'POST', body })
+    result.value = response.transaction
+  } catch (e) {
+    errors.value = [e.message || 'Analisis gagal.']
+    if (e.status === 401) await router.replace('/login')
+  } finally { busy.value = false }
 }
 
 function reset() {
@@ -64,10 +66,11 @@ function isiContoh() {
       <div class="bg-card">
         <div class="d-flex justify-content-between align-items-center mb-3">
           <h2 class="h5 fw-bold mb-0">Transaksi fiktif</h2>
-          <button type="button" class="btn btn-sm btn-light btn-pill" @click="isiContoh">Isi contoh</button>
+          <button type="button" class="btn btn-sm btn-light btn-pill" @click="isiContoh" :disabled="busy">Isi contoh</button>
         </div>
 
         <form @submit.prevent="submit" novalidate>
+          <fieldset :disabled="busy">
           <div class="mb-3">
             <label for="user_id" class="form-label">ID pengguna</label>
             <input id="user_id" v-model="form.user_id" type="text" maxlength="64"
@@ -93,6 +96,7 @@ function isiContoh() {
             <label for="dest" class="form-check-label">Rekening tujuan baru</label>
           </div>
 
+          </fieldset>
           <div v-if="errors.length" class="alert alert-danger py-2" role="alert">
             <ul class="mb-0 ps-3">
               <li v-for="e in errors" :key="e">{{ e }}</li>
@@ -100,8 +104,8 @@ function isiContoh() {
           </div>
 
           <div class="d-flex gap-2">
-            <button type="submit" class="btn btn-brand flex-grow-1">Analisis transaksi</button>
-            <button type="button" class="btn btn-light" style="border-radius: 14px" @click="reset">Reset</button>
+            <button type="submit" class="btn btn-brand flex-grow-1" :disabled="busy">{{ busy ? 'Menyimpan...' : 'Analisis & simpan transaksi' }}</button>
+            <button type="button" class="btn btn-light" style="border-radius: 14px" @click="reset" :disabled="busy">Reset</button>
           </div>
         </form>
       </div>
@@ -123,6 +127,7 @@ function isiContoh() {
         </div>
 
         <div class="bg-card mt-3">
+          <div class="alert alert-success py-2" role="status">Transaksi tersimpan.</div>
           <h3 class="h6 fw-bold">Alasan</h3>
           <ul v-if="result.reasons.length" class="mb-3 ps-3">
             <li v-for="r in result.reasons" :key="r">{{ r }}</li>
@@ -131,6 +136,8 @@ function isiContoh() {
           <div class="muted small">
             {{ result.user_id }} · {{ rupiah(result.amount) }} · rata-rata {{ rupiah(result.historical_average) }}
           </div>
+          <div class="muted small mt-2">ID: {{ result.id }} · {{ new Date(result.created_at).toLocaleString('id-ID') }}</div>
+          <router-link class="btn btn-outline-primary btn-sm mt-3" to="/dashboard">Lihat dashboard</router-link>
           <p class="muted small mt-3 mb-0">
             Skor adalah peringatan untuk ditinjau, bukan bukti penipuan.
           </p>

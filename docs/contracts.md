@@ -20,6 +20,8 @@ Integer = bilangan bulat; boolean = ya/tidak. Tolak angka berbentuk string, bool
 
 `backend.database.init_db(db_path)` membuat tabel tanpa menghapus data yang sudah ada.
 `save_transaction(db_path, transaction:dict)->str` menyimpan input, score, level, reasons, id UUID dan created_at UTC ISO, mengembalikan id.
+`get_transaction(db_path, transaction_id)->dict | None` membaca tepat satu record berdasarkan ID setelah INSERT; tambahan internal untuk menjaga respons POST konsisten.
+
 `list_transactions(db_path, limit=100)->list[dict]` paling baru dahulu; semua field dan id/created_at dikembalikan; reasons list, destination_new boolean. Gunakan parameter SQL, JSON untuk reasons, 0/1 untuk boolean di SQLite, commit dan close. Satu database per VM.
 
 ## 3. Alamat API

@@ -1,23 +1,22 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { auth, protectedApi } from '../services/session.js'
 
-// DATA MOCK (contoh sementara, bukan hasil pengujian).
-// Bentuknya mengikuti contracts.md. Di FE-04 diganti dengan GET /api/transactions.
-const data = ref({
-  instance_name: 'BankGuard-01',
-  total: 6,
-  high_count: 2,
-  medium_count: 1,
-  low_count: 3,
-  transactions: [
-    { id: '1', created_at: '2026-11-29T10:05:00Z', user_id: 'USER-001', amount: 10000000, score: 75, level: 'TINGGI', reasons: ['Rekening tujuan baru', 'Nominal tidak biasa'] },
-    { id: '2', created_at: '2026-11-29T09:52:00Z', user_id: 'USER-002', amount: 8000000, score: 100, level: 'TINGGI', reasons: ['Rekening tujuan baru', 'Nominal tidak biasa', 'Frekuensi tinggi'] },
-    { id: '3', created_at: '2026-11-29T09:40:00Z', user_id: 'USER-003', amount: 2500000, score: 40, level: 'SEDANG', reasons: ['Rekening tujuan baru'] },
-    { id: '4', created_at: '2026-11-29T09:10:00Z', user_id: 'USER-004', amount: 300000, score: 0, level: 'RENDAH', reasons: [] },
-    { id: '5', created_at: '2026-11-29T08:55:00Z', user_id: 'USER-005', amount: 450000, score: 25, level: 'RENDAH', reasons: ['Frekuensi tinggi'] },
-    { id: '6', created_at: '2026-11-29T08:30:00Z', user_id: 'USER-006', amount: 1800000, score: 35, level: 'RENDAH', reasons: ['Nominal tidak biasa'] },
-  ],
-})
+const router = useRouter()
+const data = ref({ instance_name: auth.instance_name, total: 0, high_count: 0, medium_count: 0, low_count: 0, transactions: [] })
+const loading = ref(true)
+const error = ref('')
+async function load() {
+  loading.value = true
+  error.value = ''
+  try { data.value = await protectedApi('/api/transactions') }
+  catch (e) {
+    error.value = e.message
+    if (e.status === 401) await router.replace('/login')
+  } finally { loading.value = false }
+}
+onMounted(load)
 
 const filter = ref('SEMUA')
 
@@ -52,11 +51,15 @@ const shown = computed(() =>
 
 <template>
   <div>
+    <div v-if="loading" class="alert alert-info" role="status">Memuat transaksi...</div>
+    <div v-else-if="error" class="alert alert-danger" role="alert">{{ error }} <button type="button" class="btn btn-sm btn-outline-danger" @click="load">Coba lagi</button></div>
+    <div v-else>
+    <div class="d-flex justify-content-end mb-3"><button type="button" class="btn btn-sm btn-outline-primary" @click="load">Muat ulang</button></div>
     <!-- kartu angka -->
     <div class="row g-3 mb-3">
       <div class="col-6 col-lg-3">
         <div class="stat stat-main">
-          <div class="small opacity-75">Total transaksi</div>
+          <div class="small opacity-75">Total (maks. 100 terbaru)</div>
           <div class="stat-value">{{ data.total }}</div>
           <div class="small opacity-75">Server: {{ data.instance_name }}</div>
         </div>
@@ -93,7 +96,7 @@ const shown = computed(() =>
             <div v-for="b in bars" :key="b.k" class="chart-col">
               <div class="chart-num">{{ b.n }}</div>
               <div class="chart-track">
-                <div class="chart-bar" :class="b.k" :style="{ height: Math.max(b.h, 6) + '%' }"></div>
+                <div class="chart-bar" :class="b.k" :style="{ height: b.h + '%' }"></div>
               </div>
               <div class="chart-label">{{ b.k }}</div>
             </div>
@@ -107,11 +110,11 @@ const shown = computed(() =>
           <h2 class="h6 fw-bold mb-3">Ringkasan skor</h2>
           <div class="d-flex gap-3 mb-3">
             <div class="mini">
-              <div class="muted small">Skor tertinggi</div>
+              <div class="muted small">Skor tertinggi (100 terbaru)</div>
               <div class="mini-value">{{ topScore }}</div>
             </div>
             <div class="mini">
-              <div class="muted small">Rata-rata skor</div>
+              <div class="muted small">Rata-rata skor (100 terbaru)</div>
               <div class="mini-value">{{ avgScore }}</div>
             </div>
           </div>
@@ -161,6 +164,7 @@ const shown = computed(() =>
 
       <p class="muted small mt-3 mb-0">Skor adalah peringatan untuk ditinjau, bukan bukti penipuan.</p>
     </div>
+    </div>
   </div>
 </template>
 
@@ -181,7 +185,7 @@ const shown = computed(() =>
 .chart-col { flex: 1; max-width: 110px; height: 100%; display: flex; flex-direction: column; align-items: center; }
 .chart-num { font-weight: 700; margin-bottom: 6px; }
 .chart-track { flex: 1; width: 100%; display: flex; align-items: flex-end; }
-.chart-bar { width: 100%; border-radius: 8px 8px 0 0; min-height: 12px; }
+.chart-bar { width: 100%; border-radius: 8px 8px 0 0; min-height: 0; }
 .chart-bar.TINGGI { background: linear-gradient(180deg, #ff8a8e, #e5484d); }
 .chart-bar.SEDANG { background: linear-gradient(180deg, #ffd166, #f0a500); }
 .chart-bar.RENDAH { background: linear-gradient(180deg, #5fd3a3, #1f9d6b); }

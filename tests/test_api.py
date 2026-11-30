@@ -38,6 +38,11 @@ class FakeDB:
         self.rows.insert(0, {"id": new_id, **transaction, "created_at": "2026-01-01T00:00:00Z"})
         return new_id
 
+    def get_transaction(self, db_path, transaction_id):
+        if self.raise_on_list:
+            raise self.raise_on_list
+        return next((row for row in self.rows if row['id'] == transaction_id), None)
+
     def list_transactions(self, db_path, limit=100):
         self.list_limits.append(limit)
         if self.raise_on_list:
@@ -376,3 +381,14 @@ def test_list_maksimal_100():
 
 def test_404_json():
     assert make_client().get("/api/tidak-ada").get_json()["error"]
+
+
+def test_post_tidak_mengembalikan_201_jika_record_tidak_terbaca():
+    db = FakeDB()
+    c = make_client(db)
+    token = login(c)
+    db.raise_on_list = sqlite3.OperationalError("database is locked")
+    r = c.post("/api/transactions", json=VALID, headers={"X-CSRF-Token": token})
+    assert r.status_code == 503
+    assert "tersimpan" in r.get_json()["error"]
+    assert len(db.rows) == 1
