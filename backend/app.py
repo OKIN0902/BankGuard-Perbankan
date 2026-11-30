@@ -6,14 +6,14 @@ Pengaturan lewat environment variable (jangan commit nilainya ke GitHub):
   BANKGUARD_DEMO_PASSWORD_HASH  wajib, hash password (Werkzeug)
   BANKGUARD_DB_PATH             lokasi SQLite (default instance/bankguard.sqlite3)
   BANKGUARD_COOKIE_SECURE       "1" jika HTTPS, "0" untuk demo HTTP
-  BANKGUARD_INSTANCE_NAME       nama VM (default: hostname komputer)
+  BANKGUARD_INSTANCE_NAME       opsional; jika kosong dipakai hostname komputer/VM
 """
 import hmac
 import os
+import re
 import secrets
 import socket
-import uuid
-from datetime import datetime, timezone
+import sqlite3
 
 from flask import Flask, jsonify, request, session
 from werkzeug.security import check_password_hash
@@ -32,6 +32,31 @@ def safe_equal(a, b):
     return hmac.compare_digest(str(a).encode("utf-8"), str(b).encode("utf-8"))
 
 
+def normalize_instance_name(raw):
+    """Hostname/nama VM -> BankGuard-01, BankGuard-02, BankGuard-03.
+
+    'bankguard-1', 'BANKGUARD01', 'bankguard-vm-02.local' semuanya dikenali.
+    Nama yang tidak mengandung 'bankguard' + nomor dibiarkan apa adanya.
+    """
+    name = (raw or "").strip()
+    if not name:
+        return "BankGuard-local"
+    match = re.search(r"bankguard\D*?(\d+)", name, re.IGNORECASE)
+    if match:
+        return f"BankGuard-{int(match.group(1)):02d}"
+    return name
+
+
+def session_cookie_name(instance_name):
+    """Nama cookie unik per VM, mis. session_bankguard-01.
+
+    Cookie tidak memisahkan port: localhost:8081 dan localhost:8082 berbagi cookie.
+    Tanpa nama unik, login di satu VM bisa menimpa sesi VM lain.
+    """
+    slug = re.sub(r"[^a-z0-9]+", "-", instance_name.lower()).strip("-") or "local"
+    return f"session_{slug}"
+
+
 def create_app(test_config=None, db=None):
     app = Flask(__name__)
     app.config.update(
@@ -47,6 +72,10 @@ def create_app(test_config=None, db=None):
     if test_config:
         app.config.update(test_config)
 
+    app.config["INSTANCE_NAME"] = normalize_instance_name(app.config["INSTANCE_NAME"])
+    if not (test_config and "SESSION_COOKIE_NAME" in test_config):
+        app.config["SESSION_COOKIE_NAME"] = session_cookie_name(app.config["INSTANCE_NAME"])
+
     if not app.config["SECRET_KEY"]:
         raise RuntimeError("BANKGUARD_SECRET_KEY belum diatur")
     if not app.config["DEMO_PASSWORD_HASH"]:
@@ -56,17 +85,36 @@ def create_app(test_config=None, db=None):
         from backend import database as db  # dikerjakan Achmad Ibra
     db_path = app.config["DB_PATH"]
 
+    # ---------- database ----------
     db_ready = {"ok": False}
-    try:
-        folder = os.path.dirname(db_path)
-        if folder:
-            os.makedirs(folder, exist_ok=True)
-        db.init_db(db_path)
-        db_ready["ok"] = True
-    except Exception:  # database belum siap -> endpoint data membalas 503
-        app.logger.exception("init_db gagal")
 
-    # ---------- helper ----------
+    def ensure_db():
+        """Pastikan tabel ada (init_db aman dipanggil ulang). Dicoba lagi jika start awal gagal."""
+        if db_ready["ok"]:
+            return True
+        try:
+            folder = os.path.dirname(db_path)
+            if folder:
+                os.makedirs(folder, exist_ok=True)
+            db.init_db(db_path)
+            db_ready["ok"] = True
+        except Exception:
+            app.logger.warning("init_db gagal", exc_info=True)
+        return db_ready["ok"]
+
+    ensure_db()  # coba saat aplikasi mulai
+
+    def load_saved(saved_id, record):
+        """Ambil record yang tersimpan (id dan created_at dibuat oleh database)."""
+        try:
+            for row in db.list_transactions(db_path, MAX_LIST):
+                if row.get("id") == saved_id:
+                    return row
+        except sqlite3.OperationalError:
+            app.logger.exception("list_transactions setelah simpan gagal")
+        return {"id": saved_id, **record}  # cadangan jika record tidak ditemukan
+
+    # ---------- helper sesi dan CSRF ----------
     def instance_name():
         return app.config["INSTANCE_NAME"]
 
@@ -102,7 +150,13 @@ def create_app(test_config=None, db=None):
     # ---------- endpoint ----------
     @app.get("/api/health")
     def health():
-        if not db_ready["ok"]:
+        # Periksa akses database yang sebenarnya, bukan hanya status inisialisasi.
+        if not ensure_db():
+            return error(503, "Database belum siap")
+        try:
+            db.list_transactions(db_path, 1)
+        except Exception:
+            app.logger.warning("health: database tidak dapat dibaca", exc_info=True)
             return error(503, "Database belum siap")
         return jsonify({"status": "ok", "instance": instance_name()})
 
@@ -150,12 +204,12 @@ def create_app(test_config=None, db=None):
     def list_transactions():
         if not session.get("authenticated"):
             return error(401, "Belum login")
-        if not db_ready["ok"]:
+        if not ensure_db():
             return error(503, "Database belum siap")
         try:
             rows = list(db.list_transactions(db_path, MAX_LIST))
-        except Exception:
-            app.logger.exception("list_transactions gagal")
+        except sqlite3.OperationalError:
+            app.logger.exception("list_transactions: database tidak siap")
             return error(503, "Database belum siap")
         levels = [row.get("level") for row in rows]
         return jsonify({
@@ -179,7 +233,7 @@ def create_app(test_config=None, db=None):
         clean, problems = validate_transaction(data)
         if problems:
             return error(400, "Input tidak valid: " + "; ".join(problems))
-        if not db_ready["ok"]:
+        if not ensure_db():
             return error(503, "Database belum siap")
 
         try:
@@ -188,20 +242,18 @@ def create_app(test_config=None, db=None):
         except ValueError as exc:
             return error(400, f"Input tidak valid: {exc}")
 
-        record = {
-            "id": str(uuid.uuid4()),
-            **clean,
-            **hasil,
-            "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        }
+        # id dan created_at dibuat oleh database, jadi tidak dikirim dari Flask
+        record = {**clean, **hasil}
         try:
             saved_id = db.save_transaction(db_path, record)
-        except Exception:
-            app.logger.exception("save_transaction gagal")
+        except sqlite3.OperationalError:
+            app.logger.exception("save_transaction: database tidak siap")
             return error(503, "Database belum siap")
-        if saved_id:
-            record["id"] = saved_id
-        return jsonify({"transaction": record}), 201
+        except (ValueError, sqlite3.IntegrityError):
+            app.logger.exception("save_transaction: database menolak data")
+            return error(400, "Input tidak valid")
+
+        return jsonify({"transaction": load_saved(saved_id, record)}), 201
 
     # ---------- error JSON ----------
     @app.errorhandler(404)
