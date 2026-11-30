@@ -6,6 +6,12 @@ from pathlib import Path
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
+INT_FIELDS = ("amount", "historical_average", "transfers_10min", "score")
+REQUIRED_FIELDS = (
+    "user_id", "amount", "historical_average", "destination_new",
+    "transfers_10min", "score", "level", "reasons",
+)
+
 
 def get_connection(db_path):
     conn = sqlite3.connect(db_path)
@@ -14,7 +20,10 @@ def get_connection(db_path):
 
 
 def init_db(db_path):
-    """Buat tabel transactions jika belum ada (aman dipanggil berulang)."""
+    """Buat folder database (jika belum ada) dan tabel transactions.
+    Tidak menghapus data yang sudah ada."""
+    if str(db_path) != ":memory:":
+        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     conn = get_connection(db_path)
     try:
         conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
@@ -23,20 +32,40 @@ def init_db(db_path):
         conn.close()
 
 
-def save_transaction(db_path, user_id, amount, historical_average,
-                     destination_new, transfers_10min, score, level, reasons):
-    """Simpan satu transaksi + hasil analisis. Mengembalikan dict lengkap."""
+def _validate_types(transaction):
+    missing = [f for f in REQUIRED_FIELDS if f not in transaction]
+    if missing:
+        raise ValueError(f"Field transaksi belum lengkap: {', '.join(missing)}")
+    if not isinstance(transaction["user_id"], str):
+        raise ValueError("user_id harus string")
+    for f in INT_FIELDS:
+        v = transaction[f]
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise ValueError(f"{f} harus bilangan bulat")
+    if not isinstance(transaction["destination_new"], bool):
+        raise ValueError("destination_new harus boolean")
+    if not isinstance(transaction["level"], str):
+        raise ValueError("level harus string")
+    reasons = transaction["reasons"]
+    if not isinstance(reasons, list) or not all(isinstance(r, str) for r in reasons):
+        raise ValueError("reasons harus list berisi string")
+
+
+def save_transaction(db_path, transaction: dict) -> str:
+    """Simpan input + score, level, reasons. id (UUID4) dan created_at
+    (UTC ISO) dibuat di sini. Mengembalikan id."""
+    _validate_types(transaction)
     row = {
         "id": str(uuid.uuid4()),
-        "user_id": user_id,
-        "amount": int(amount),
-        "historical_average": int(historical_average),
-        "destination_new": 1 if destination_new else 0,
-        "transfers_10min": int(transfers_10min),
-        "score": int(score),
-        "level": level,
-        "reasons": json.dumps(reasons, ensure_ascii=False),
-        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "user_id": transaction["user_id"],
+        "amount": transaction["amount"],
+        "historical_average": transaction["historical_average"],
+        "destination_new": 1 if transaction["destination_new"] else 0,
+        "transfers_10min": transaction["transfers_10min"],
+        "score": transaction["score"],
+        "level": transaction["level"],
+        "reasons": json.dumps(transaction["reasons"], ensure_ascii=False),
+        "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     conn = get_connection(db_path)
     try:
@@ -52,11 +81,11 @@ def save_transaction(db_path, user_id, amount, historical_average,
         conn.commit()
     finally:
         conn.close()
-    return _to_dict(row)
+    return row["id"]
 
 
 def list_transactions(db_path, limit=100):
-    """Maksimal 100 transaksi terbaru (FR-02)."""
+    """Paling baru dahulu, maksimal 100 (FR-02)."""
     limit = max(1, min(int(limit), 100))
     conn = get_connection(db_path)
     try:
@@ -72,5 +101,5 @@ def list_transactions(db_path, limit=100):
 def _to_dict(row):
     d = dict(row)
     d["destination_new"] = bool(d["destination_new"])  # API memakai boolean
-    d["reasons"] = json.loads(d["reasons"])            # API memakai array
+    d["reasons"] = json.loads(d["reasons"])            # API memakai list
     return d
